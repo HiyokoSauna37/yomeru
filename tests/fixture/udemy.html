@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Course: Website Hacking | Udemy</title>
+<style>
+body{margin:0;padding:30px;background:#f7f4ee;font:16px/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:auto}
+[data-purpose="shaka-video-player"]{position:relative;width:900px;height:506px;background:#272520;overflow:hidden;color:white}
+#shaka-video-container-7179152{position:relative;width:100%;height:100%}
+video{position:absolute;inset:0;width:100%;height:100%}
+.captions-display{position:absolute;inset:0;pointer-events:none}
+[data-purpose="captions-cue-text"]{position:absolute;bottom:40px;left:25%;right:25%;text-align:center;background:#111}
+[data-purpose="video-control-bar"]{position:absolute;left:0;right:0;bottom:0;height:36px;background:#000}
+</style>
+</head>
+<body>
+<!-- 2026-11 に確認した講義ページの構造（Shaka プレイヤー・DOM 描画の字幕）を模している。
+     全画面ボタンは curriculum-item-viewer-content（プレイヤーの祖先）を全画面にする。 -->
+<main class="ud-app-loader ud-component--course-taking--app" data-module-id="course-taking" data-module-args='{"courseId":984734,"initialCurriculumItemType":"lecture","initialCurriculumItemId":6040512}'>
+  <h1>How To Hack a Website ?</h1>
+  <div data-purpose="curriculum-item-viewer-content">
+    <section class="lecture-view--container">
+      <div class="video-viewer--container">
+        <div class="video-player-module--video-player--ZGjpj" data-purpose="shaka-video-player">
+          <div id="shaka-video-container-7179152" class="video-player-module--video-container--dsN0B">
+            <video id="lecture-7179152" muted preload="auto"></video>
+            <div data-purpose="video-control-bar"><button type="button" data-purpose="fullscreen-toggle">全画面</button></div>
+            <div id="lecture-7179152-captions-display-container" class="captions-display"><div class="captions-display-module--captions-container--AezHx"><div data-purpose="captions-cue-text">Udemy の元字幕</div></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <p>講義の説明文は字幕とは別に扱います。</p>
+</main>
+<script>
+// 実DOMのcurrentTimeを使うため、短時間で生成できる無音WAVをvideoに読み込む。
+const samples = 8000 * 200;
+const wav = new Uint8Array(44 + samples);
+wav.fill(128, 44);
+const header = new DataView(wav.buffer);
+const word = (offset, text) => [...text].forEach((c, i) => header.setUint8(offset + i, c.charCodeAt(0)));
+word(0, "RIFF"); header.setUint32(4, 36 + samples, true); word(8, "WAVE"); word(12, "fmt ");
+header.setUint32(16, 16, true); header.setUint16(20, 1, true); header.setUint16(22, 1, true);
+header.setUint32(24, 8000, true); header.setUint32(28, 8000, true); header.setUint16(32, 1, true); header.setUint16(34, 8, true);
+word(36, "data"); header.setUint32(40, samples, true);
+document.querySelector("video").src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+</script>
+</body>
+</html>

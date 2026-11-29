@@ -1,6 +1,9 @@
 // 字幕用の入力・出力検証とプロンプト。DOM / Chrome API に依存しない。
+import "./video-sites.js";
 import { DEFAULTS, LANG_PRESETS } from "./models.js";
 import { parseGlossary } from "./prompt.js";
+
+const Sites = globalThis.TFVideoSites;
 
 export const SUBTITLES_VERSION = 1;
 export const SUBTITLE_LIMITS = Object.freeze({ cues: 16, cueChars: 2000, batchChars: 8000, contextCues: 3, contextChars: 4000 });
@@ -25,7 +28,10 @@ function contextCues(value) {
 
 export function normalizeSubtitles(msg) {
   if (!msg || typeof msg !== "object") fail("字幕リクエストが不正です");
-  if (typeof msg.videoId !== "string" || !/^[\w-]{11}$/.test(msg.videoId)) fail("動画IDが不正です");
+  // site を省略した旧形式のリクエストは YouTube として扱う。
+  const site = msg.site ?? "youtube";
+  if (typeof site !== "string" || !Object.hasOwn(Sites.SITES, site)) fail("字幕の動画サイトが未対応です");
+  if (!Sites.validId(site, msg.videoId)) fail("動画IDが不正です");
   const targetLang = msg.targetLang == null ? DEFAULTS.subtitleTargetLang : boundedText(msg.targetLang, 60, "字幕の翻訳先", true);
   if (!LANG_PRESETS.includes(targetLang)) fail("字幕の翻訳先が未対応です");
   if (!Array.isArray(msg.cues) || !msg.cues.length || msg.cues.length > SUBTITLE_LIMITS.cues) fail("字幕は1〜16件ずつ送信してください");
@@ -45,6 +51,7 @@ export function normalizeSubtitles(msg) {
   const after = contextCues(context.after);
   if ([...before, ...after].reduce((n, cue) => n + cue.text.length, 0) > SUBTITLE_LIMITS.contextChars) fail("前後の字幕は合計4,000文字までです");
   return {
+    site,
     videoId: msg.videoId,
     sourceLang: boundedText(msg.sourceLang, 80, "元字幕の言語"),
     targetLang,
@@ -54,21 +61,16 @@ export function normalizeSubtitles(msg) {
 }
 
 // MessageSender.url は SPA 遷移後も最初の URL のままの場合がある。
-// ここでは origin/top frame を確認し、現在の動画は tabs.get() の URL で別途確認する。
+// ここでは対応サイトの origin/top frame を確認し、現在の動画は tabs.get() の URL で別途確認する。
 export function subtitleSenderAllowed(sender) {
   if (!sender?.tab || !Number.isInteger(sender.tab.id) || sender.frameId !== 0) return false;
   try {
-    const url = new URL(sender.url);
-    return url.origin === "https://www.youtube.com";
+    return !!Sites.siteOfOrigin(new URL(sender.url).origin);
   } catch { return false; }
 }
 
-export function subtitleVideoUrlAllowed(value, videoId) {
-  try {
-    const url = new URL(value);
-    return typeof videoId === "string" && /^[\w-]{11}$/.test(videoId) && url.origin === "https://www.youtube.com" &&
-      url.pathname === "/watch" && url.searchParams.get("v") === videoId;
-  } catch { return false; }
+export function subtitleVideoUrlAllowed(value, videoId, site = "youtube") {
+  return Sites.videoUrlAllowed(value, site, videoId);
 }
 
 export function buildSubtitleSystem(settings, input) {
@@ -90,6 +92,8 @@ export function buildSubtitleSystem(settings, input) {
 export function buildSubtitleMessage(input) {
   return JSON.stringify({
     task: "translate_subtitles",
+    // YouTube は導入前のメッセージ（＝キャッシュキー）を変えないため省略する。
+    ...(input.site !== "youtube" && { platform: Sites.SITES[input.site].label }),
     video_id: input.videoId,
     title: input.context.title,
     source_language: input.sourceLang || "auto",

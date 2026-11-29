@@ -19,6 +19,11 @@
     "MATH", "SVG", "RUBY",
   ]);
   const NAV = new Set(["NAV", "ASIDE"]);
+  // 字幕翻訳の対象サイトでは、プレイヤー（元字幕・Yomeru の字幕表示を含む）と文字起こし欄をページ翻訳から外す。
+  const MEDIA_SKIP = {
+    "www.youtube.com": "#movie_player, ytd-transcript-renderer, ytd-transcript-segment-list-renderer, transcript-segment-view-model",
+    "www.udemy.com": '[data-purpose="shaka-video-player"]',
+  }[location.hostname] || "";
   const HAS_WORD = /[\p{L}\p{N}]/u;
   const HAS_LETTER = /\p{L}/u;
   const LETTER = /\p{L}/gu;
@@ -60,7 +65,7 @@
     if (isForeign(el)) return "opaque";
     if (isOurs(el)) return "skip";
     // 動画字幕・文字起こしは専用コントローラが原文を扱う。ページ翻訳で書き換えない。
-    if (location.hostname === "www.youtube.com" && el.matches("#movie_player, ytd-transcript-renderer, ytd-transcript-segment-list-renderer, transcript-segment-view-model")) return "skip";
+    if (MEDIA_SKIP && el.matches(MEDIA_SKIP)) return "skip";
     if (SKIP.has(tag)) return "skip";
     if (opts.skipNav && (NAV.has(tag) || el.getAttribute("role") === "navigation")) return "skip";
     if (el.isContentEditable) return "skip";
@@ -410,6 +415,6 @@
     esc, unesc, stripMarkers,
     collectUnits, sortByViewport, makeBatches,
     parseTranslated, build, buildLoose,
-    applyInPlace, revertInPlace,
+    applyInPlace, revertInPlace, MEDIA_SKIP,
   };
 })();

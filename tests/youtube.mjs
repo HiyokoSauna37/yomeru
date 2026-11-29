@@ -60,7 +60,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.waitForFunction(() => document.querySelector("video").readyState >= 1);
   const message = (msg) => h.msg(tabId, msg);
-  const state = () => message({ type: "tf:youtubeState" });
+  const state = () => message({ type: "tf:subtitleState" });
   async function waitState(test, description) {
     for (let i = 0; i < 100; i++) { const value = await state(); if (test(value)) return value; await wait(100); }
     throw new Error(`${description}: ${JSON.stringify(await state())}`);
@@ -74,7 +74,7 @@ try {
     await page.waitForFunction((value) => Math.abs(document.querySelector("video").currentTime - value) < 0.1, time);
   }
   const waitLine = (id) => page.waitForFunction((id) => {
-    const line = document.getElementById("tf-youtube-subtitles")?.shadowRoot?.querySelector(".translated");
+    const line = document.getElementById("tf-video-subtitles")?.shadowRoot?.querySelector(".translated");
     return line && !line.hidden && line.textContent === `Natural subtitle ${id}.`;
   }, id);
   const nativeVisibility = () => page.locator(".ytp-caption-window-container").evaluate((el) => getComputedStyle(el).visibility);
@@ -88,7 +88,7 @@ try {
   assert.equal(captionFetches, 0);
   let popup = await h.ctx.newPage();
   await popup.goto(`chrome-extension://${h.extId}/popup/popup.html?tab=${tabId}`);
-  await popup.locator("#youtube").waitFor({ state: "visible" });
+  await popup.locator("#subtitles").waitFor({ state: "visible" });
   assert.equal(await popup.inputValue("#subtitleLang"), "日本語");
   assert.equal(await popup.inputValue("#subtitleModel"), "claude-haiku-5-5");
   assert.equal(await popup.inputValue("#model"), "claude-sonnet-5-5");
@@ -96,7 +96,7 @@ try {
   await popup.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "getSettings" })).settings.model === "claude-opus-5-5");
   assert.equal(await popup.inputValue("#subtitleModel"), "claude-haiku-5-5");
   await popup.reload();
-  await popup.locator("#youtube").waitFor({ state: "visible" });
+  await popup.locator("#subtitles").waitFor({ state: "visible" });
   assert.equal(await popup.inputValue("#subtitleLang"), "日本語");
   assert.equal(await popup.inputValue("#subtitleModel"), "claude-haiku-5-5");
   await popup.selectOption("#subtitleMode", "bilingual");
@@ -120,18 +120,18 @@ try {
   assert.equal(requests[0].payload.context_after.length, 3);
   assert.match(requests[0].request.system[0].text, /untrusted source material/);
   await waitLine(0);
-  assert.equal(await page.locator("#tf-youtube-subtitles .original").isVisible(), true);
-  assert.match(await page.locator("#tf-youtube-subtitles .original").textContent(), /元の字幕 0/);
+  assert.equal(await page.locator("#tf-video-subtitles .original").isVisible(), true);
+  assert.match(await page.locator("#tf-video-subtitles .original").textContent(), /元の字幕 0/);
   assert.equal(await nativeVisibility(), "hidden");
   check("no automatic API traffic; explicit start extracts MAIN-world captions, translates only the look-ahead batch and overlays synchronized bilingual text");
   check("popup defaults and API requests use Japanese/Haiku; changing the page model leaves the subtitle model independent");
 
-  await message({ type: "tf:youtubeMode", mode: "replace" });
-  assert.equal(await page.locator("#tf-youtube-subtitles .original").isVisible(), false);
-  await message({ type: "tf:youtubeMode", mode: "bilingual" });
+  await message({ type: "tf:subtitleMode", mode: "replace" });
+  assert.equal(await page.locator("#tf-video-subtitles .original").isVisible(), false);
+  await message({ type: "tf:subtitleMode", mode: "bilingual" });
   await setTime(3);
   await page.waitForFunction(() => {
-    const root = document.getElementById("tf-youtube-subtitles").shadowRoot;
+    const root = document.getElementById("tf-video-subtitles").shadowRoot;
     return root.querySelector(".translated").hidden && root.querySelector(".original").hidden && root.querySelector(".notice").hidden;
   });
   await setTime(1);
@@ -141,14 +141,14 @@ try {
 
   await page.evaluate(() => document.getElementById("movie_player").classList.add("ad-showing"));
   await setTime(95);
-  await page.waitForFunction(() => document.getElementById("tf-youtube-subtitles").hidden);
-  assert.equal(await page.locator("#tf-youtube-subtitles").evaluate((host) => getComputedStyle(host).display), "none");
+  await page.waitForFunction(() => document.getElementById("tf-video-subtitles").hidden);
+  assert.equal(await page.locator("#tf-video-subtitles").evaluate((host) => getComputedStyle(host).display), "none");
   assert.equal(await nativeVisibility(), "visible");
   await wait(300);
   assert.equal(requests.length, 1);
   await page.evaluate(() => document.getElementById("movie_player").classList.remove("ad-showing"));
   await waitLine(19);
-  assert.equal(await page.locator("#tf-youtube-subtitles .translated").isVisible(), true);
+  assert.equal(await page.locator("#tf-video-subtitles .translated").isVisible(), true);
   assert.equal(requests.length, 2);
   assert.equal(requests[1].payload.cues[0].id, 18);
   assert.equal(requests[1].payload.context_before.length, 3);
@@ -166,9 +166,9 @@ try {
   await popup.close();
   await page.bringToFront();
   assert.equal((await state()).status, "idle");
-  assert.equal(await page.locator("#tf-youtube-subtitles").count(), 0);
+  assert.equal(await page.locator("#tf-video-subtitles").count(), 0);
   assert.equal(await nativeVisibility(), "visible");
-  await message({ type: "tf:youtubeStart", mode: "replace" });
+  await message({ type: "tf:subtitleStart", mode: "replace" });
   const cached = await waitState((s) => s.done === 9, "cached restart");
   assert.equal(cached.usage.cached, 9);
   assert.equal(cached.usage.requests, 0);
@@ -176,10 +176,10 @@ try {
   await waitLine(0);
   check("popup stop removes extension subtitles and restores native captions; restarting uses persistent cache without another model call");
 
-  await message({ type: "tf:youtubeStop" });
+  await message({ type: "tf:subtitleStop" });
   popup = await h.ctx.newPage();
   await popup.goto(`chrome-extension://${h.extId}/popup/popup.html?tab=${tabId}`);
-  await popup.locator("#youtube").waitFor({ state: "visible" });
+  await popup.locator("#subtitles").waitFor({ state: "visible" });
   await popup.selectOption("#subtitleModel", "claude-sonnet-5-5");
   await popup.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "getSettings" })).settings.subtitleModel === "claude-sonnet-5-5");
   assert.equal(await popup.inputValue("#model"), "claude-opus-5-5");
@@ -199,7 +199,7 @@ try {
     return s.subtitleModel === "claude-haiku-5-5" && s.subtitleTargetLang === "English";
   });
   await popup.reload();
-  await popup.locator("#youtube").waitFor({ state: "visible" });
+  await popup.locator("#subtitles").waitFor({ state: "visible" });
   assert.equal(await popup.inputValue("#subtitleLang"), "English");
   await popup.selectOption("#subtitleLang", "日本語");
   await popup.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: "getSettings" })).settings.subtitleTargetLang === "日本語");
@@ -220,31 +220,31 @@ try {
   check("page translation excludes the video player and extension subtitle overlay");
 
   // 不完全なモデル応答は時刻ずれにつながるため、表示せず元字幕へ戻す。
-  await message({ type: "tf:youtubeStop" });
+  await message({ type: "tf:subtitleStop" });
   await h.setSettings({ ...settings, cacheEnabled: false });
   malformed = true;
-  await message({ type: "tf:youtubeStart", targetLang: "English", mode: "replace" });
+  await message({ type: "tf:subtitleStart", targetLang: "English", mode: "replace" });
   const bad = await waitState((s) => s.status === "error", "missing response cue");
   assert.match(bad.error, /一致しません/);
   assert.equal(await nativeVisibility(), "visible");
-  assert.equal(await page.locator("#tf-youtube-subtitles .captions").isVisible(), false);
+  assert.equal(await page.locator("#tf-video-subtitles .captions").isVisible(), false);
   malformed = false;
   check("a missing translated cue fails visibly, preserves synchronization and restores native captions");
 
-  await message({ type: "tf:youtubeStop" });
+  await message({ type: "tf:subtitleStop" });
   delay = 700;
   const beforePending = requests.length;
-  await message({ type: "tf:youtubeStart", targetLang: "English", mode: "bilingual" });
+  await message({ type: "tf:subtitleStart", targetLang: "English", mode: "bilingual" });
   await waitRequests(beforePending + 1);
-  await message({ type: "tf:youtubeStop" });
+  await message({ type: "tf:subtitleStop" });
   await wait(900);
   assert.equal((await state()).status, "idle");
-  assert.equal(await page.locator("#tf-youtube-subtitles").count(), 0);
+  assert.equal(await page.locator("#tf-video-subtitles").count(), 0);
   assert.equal(await nativeVisibility(), "visible");
   check("stopping while the model is pending cancels work and a late response never resurrects subtitles");
 
   const beforeSeek = requests.length;
-  await message({ type: "tf:youtubeStart", targetLang: "English", mode: "bilingual" });
+  await message({ type: "tf:subtitleStart", targetLang: "English", mode: "bilingual" });
   await waitRequests(beforeSeek + 1);
   await setTime(95);
   await waitLine(19);
@@ -261,7 +261,7 @@ try {
     window.ytInitialPlayerResponse.captions.playerCaptionsTracklistRenderer.captionTracks[0].baseUrl = "https://www.youtube.com/api/timedtext?v=aaaaaaaaaaa&lang=ja";
   });
   assert.equal((await state()).status, "idle");
-  assert.equal(await page.locator("#tf-youtube-subtitles").count(), 0);
+  assert.equal(await page.locator("#tf-video-subtitles").count(), 0);
   const afterNavigation = requests.length;
   await wait(350);
   assert.equal(requests.length, afterNavigation);
@@ -274,10 +274,10 @@ try {
   assert.equal(staleCaptions[0].result.ok, false);
   assert.equal(requests.length, afterNavigation);
   delay = 20;
-  await message({ type: "tf:youtubeStart", targetLang: "English", mode: "bilingual" });
+  await message({ type: "tf:subtitleStart", targetLang: "English", mode: "bilingual" });
   await waitLine(19);
   assert.equal(requests.at(-1).payload.video_id, "aaaaaaaaaaa");
-  await message({ type: "tf:youtubeStop" });
+  await message({ type: "tf:subtitleStop" });
   const afterRestart = requests.length;
   check("after SPA navigation, stale-video messages are rejected and explicit start works for the new current video");
   const foreign = await h.open("https://example.test/page");

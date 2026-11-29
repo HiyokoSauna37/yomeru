@@ -1,4 +1,4 @@
-// YouTube字幕のバッチ翻訳。通常の翻訳とはモデル設定を分ける。
+// 動画字幕（YouTube / Udemy）のバッチ翻訳。通常の翻訳とはモデル設定を分ける。
 import { DEFAULTS, MODELS, estimateCostUsd } from "../shared/models.js";
 import { buildRequest, extractText, usageOf, checkStop, requireApiKey } from "../shared/api.js";
 import { cacheGetMany, cacheSetMany, sha256 } from "../shared/cache.js";
@@ -11,7 +11,7 @@ export async function translateSubtitles(msg, sender) {
   if (typeof msg.sessionId !== "string" || !msg.sessionId || msg.sessionId.length > 160) throw fatalError("字幕のセッションIDが不正です");
   async function checkCurrentVideo() {
     const current = await chrome.tabs.get(sender.tab.id);
-    if (!subtitleVideoUrlAllowed(current.url, input.videoId)) throw fatalError("動画が切り替わりました。もう一度開始してください");
+    if (!subtitleVideoUrlAllowed(current.url, input.videoId, input.site)) throw fatalError("動画が切り替わりました。もう一度開始してください");
   }
   // 設定/キャッシュ照合中の中止も取りこぼさないよう、最初の await より前に登録する。
   return withSession(msg.sessionId, async (signal) => {

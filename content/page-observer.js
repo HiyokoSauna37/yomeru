@@ -2,6 +2,7 @@
 (() => {
   if (globalThis.TFPageObserver) return;
   const Exclusions = globalThis.TFExclusions;
+  const MEDIA_SKIP = globalThis.TFSeg?.MEDIA_SKIP || "";
   const RESCAN_DELAY_MS = 700;
   const isOurs = (node) => node.nodeType === 1 && node.hasAttribute("data-tf");
 
@@ -18,7 +19,7 @@
       const { target, type, addedNodes } = mutation;
       const parent = target.nodeType === 1 ? target : target.parentElement;
       if (parent?.closest("[data-tf]") || Exclusions?.isWithinAd(parent)) return false;
-      if (location.hostname === "www.youtube.com" && parent?.closest("#movie_player, ytd-transcript-renderer, ytd-transcript-segment-list-renderer, transcript-segment-view-model")) return false;
+      if (MEDIA_SKIP && parent?.closest(MEDIA_SKIP)) return false;
       if (type === "characterData") {
         if (!page.isDone(target)) return true;
         const translated = page.translatedValue(target);

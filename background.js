@@ -3,6 +3,7 @@ import { MODELS, modelProvider } from "./shared/models.js";
 import { cacheClear, cacheCount, cachePrune } from "./shared/cache.js";
 import { getSettings, saveSettings, resetUsage } from "./shared/settings.js";
 import { loadYouTubeCaptions } from "./shared/youtube.js";
+import { loadUdemyCaptions } from "./shared/udemy.js";
 import { imageSenderAllowed } from "./shared/image.js";
 import { subtitleSenderAllowed } from "./shared/subtitles.js";
 import { cancelSession } from "./background/requests.js";
@@ -127,6 +128,8 @@ function handle(msg, sender) {
       return imageSenderAllowed(sender) ? translateImage(msg) : FORBIDDEN;
     case "getYouTubeCaptions":
       return loadYouTubeCaptions(sender, msg.videoId);
+    case "getUdemyCaptions":
+      return loadUdemyCaptions(sender, msg.lectureId);
     case "getGoogleDoc":
       return loadGoogleDoc(msg, sender);
     case "translateSubtitles":

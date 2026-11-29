@@ -1,9 +1,9 @@
 {
   "name": "yomeru",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "Chrome extension: translate pages, Google Docs, images and YouTube subtitles, and explain selections using Anthropic or OpenAI APIs",
+  "description": "Chrome extension: translate pages, Google Docs, images and YouTube / Udemy subtitles, and explain selections using Anthropic or OpenAI APIs",
   "scripts": {
     "icons": "python tools/make_icons.py",
     "check": "node tools/check.mjs",

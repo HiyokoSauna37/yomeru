@@ -1,13 +1,14 @@
 import { MODELS, LANG_PRESETS, modelInfo, fmtUsd, fmtJpy } from "../shared/models.js";
 import { $, bg, fillSelect, segmented } from "../shared/ui.js";
-import { createYouTubeCard } from "./youtube.js";
+import "../shared/video-sites.js";
+import { createSubtitleCard } from "./subtitles.js";
 
 const POLL_MS = 500;
 let tab = null;
 let settings = null;
 let pollTimer = null;
 let modeSeg = null;
-const youtube = createYouTubeCard({ content, getSettings: () => settings, saveSettings: saveSetting });
+const subtitles = createSubtitleCard({ content, getSettings: () => settings, saveSettings: saveSetting });
 
 async function content(msg) {
   if (!tab || !tab.id) return null;
@@ -86,7 +87,7 @@ function renderKeyStatus() {
     : "保存されているモデルは使用できません。モデルを選び直してください。";
 }
 
-window.addEventListener("pagehide", () => { youtube.dispose(); clearInterval(pollTimer); });
+window.addEventListener("pagehide", () => { subtitles.dispose(); clearInterval(pollTimer); });
 
 function safeHost(url) {
   try {
@@ -129,7 +130,7 @@ async function init() {
     return;
   }
   await refresh();
-  if (host === "www.youtube.com") await youtube.init();
+  if (tab.url && globalThis.TFVideoSites.locate(tab.url)) await subtitles.init();
 
   $("translate").addEventListener("click", () => {
     if (!settings.hasKey) { $("nokey").hidden = false; return; }
