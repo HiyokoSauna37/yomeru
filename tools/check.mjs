@@ -8,7 +8,7 @@ import { Script } from "node:vm";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 const classic = new Set(manifest.content_scripts.flatMap(({ js = [] }) => js.map((path) => join(root, path))));
-const skip = new Set(["node_modules", "tmp", "scratch"]);
+const skip = new Set(["node_modules", "tmp", "scratch", "vendor"]);
 
 function* scripts(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

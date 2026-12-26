@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Yomeru",
   "version": "0.6.0",
-  "description": "Anthropic / OpenAI API でページ・Googleドキュメント・画像・YouTube / Udemy の字幕を翻訳し、選択箇所の解説から続けて質問できる個人用拡張",
+  "description": "Anthropic / OpenAI API でページ・Googleドキュメント・PDF・画像・YouTube / Udemy の字幕を翻訳し、選択箇所の解説から続けて質問できる個人用拡張",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -31,7 +31,7 @@
     {
       "matches": ["<all_urls>"],
       "js": [
-        "shared/google-docs-location.js", "shared/video-sites.js", "content/google-docs.js",
+        "shared/google-docs-location.js", "shared/pdf-location.js", "shared/video-sites.js", "content/google-docs.js",
         "content/exclusions.js", "content/segmenter.js", "content/page.js",
         "content/page-observer.js", "content/page-translation.js",
         "content/context.js", "content/ui.js", "content/selection.js",

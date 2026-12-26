@@ -83,8 +83,12 @@
     getUi, peekUi: () => ui, usage, addUsage, costText, newSessionId, errorMessage, keepAliveMs: KEEPALIVE_MS,
   });
 
+  function isPdfTab() {
+    return !!globalThis.TFPdfLocation?.isPdfDocument(document);
+  }
+
   function getState() {
-    return { ok: true, ...pageTranslation.getState(), usage, host: location.hostname, title: document.title };
+    return { ok: true, ...pageTranslation.getState(), isPdf: isPdfTab(), usage, host: location.hostname, title: document.title };
   }
 
   const selection = Selection.create({
@@ -124,6 +128,11 @@
         sendResponse(getState());
         return false;
       case "tf:translate":
+        if (isPdfTab()) {
+          send({ type: "openPdfReader", url: location.href, mode: msg.mode, auto: true }).catch(() => {});
+          sendResponse(getState());
+          return false;
+        }
         return respondWhenDone(pageTranslation.translate({ mode: msg.mode }), sendResponse);
       case "tf:restore":
         pageTranslation.restore();
@@ -134,6 +143,11 @@
         sendResponse(getState());
         return false;
       case "tf:toggle":
+        if (isPdfTab()) {
+          send({ type: "openPdfReader", url: location.href, auto: true }).catch(() => {});
+          sendResponse(getState());
+          return false;
+        }
         if (pageTranslation.status === "running") pageTranslation.cancel();
         else if (pageTranslation.status === "translated") pageTranslation.restore();
         else return respondWhenDone(pageTranslation.translate(), sendResponse);

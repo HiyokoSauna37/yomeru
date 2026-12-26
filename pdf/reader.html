@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yomeru PDF リーダー</title>
+<link rel="stylesheet" href="../shared/theme.css">
+<link rel="stylesheet" href="reader.css">
+</head>
+<body>
+<header class="topbar" data-tf="ui">
+  <div class="topbar-main">
+    <div class="brand">
+      <img class="mark" src="../icons/icon48.png" alt="">
+      <div class="title-wrap">
+        <h1 id="docTitle">Yomeru PDF リーダー</h1>
+        <div class="doc-meta">
+          <span id="docMeta" class="muted">PDF を読み込んで見開きで翻訳します</span>
+          <a id="sourceLink" class="meta-link" target="_blank" rel="noopener noreferrer" hidden>元のPDFを開く ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="nav-group" id="navGroup" hidden>
+      <button type="button" class="icon-btn" id="prevPage" title="前のページ" aria-label="前のページ">‹</button>
+      <label class="page-jump" aria-label="ページ番号">
+        <input type="number" id="pageInput" min="1" value="1">
+        <span class="slash">/</span>
+        <span id="pageTotal">0</span>
+      </label>
+      <button type="button" class="icon-btn" id="nextPage" title="次のページ" aria-label="次のページ">›</button>
+      <button type="button" class="chip-btn on" id="syncBtn" aria-pressed="true" title="左右のページ位置を同期">同期</button>
+    </div>
+
+    <div class="controls">
+      <div class="seg compact" id="layoutSeg" role="group" aria-label="レイアウト">
+        <button type="button" data-mode="split" class="segbtn on">見開き</button>
+        <button type="button" data-mode="text" class="segbtn">テキスト</button>
+      </div>
+      <div class="seg compact" id="modeSeg" role="group" aria-label="翻訳の表示">
+        <button type="button" data-mode="replace" class="segbtn on">置き換え</button>
+        <button type="button" data-mode="bilingual" class="segbtn">対訳</button>
+      </div>
+      <button type="button" class="btn small" id="translateAll" disabled>すべて翻訳</button>
+      <button type="button" class="btn danger small" id="cancelBtn" hidden>中止</button>
+      <button type="button" class="btn ghost small" id="restoreBtn" hidden>原文に戻す</button>
+      <button type="button" class="btn ghost small" id="openFileBtn">PDFを開く</button>
+      <button type="button" class="link" id="openOptionsBtn">設定</button>
+    </div>
+  </div>
+
+  <div class="topbar-sub">
+    <div class="status-wrap" role="status" aria-live="polite">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">PDF を選択するか、URL から開いてください</span>
+    </div>
+    <div class="sub-right">
+      <label class="inline-select">
+        <span>言語</span>
+        <select id="langSelect" aria-label="翻訳先の言語"></select>
+      </label>
+      <label class="inline-select">
+        <span>モデル</span>
+        <select id="modelSelect" aria-label="翻訳モデル"></select>
+      </label>
+      <span class="cost-label mono" id="costText">--</span>
+    </div>
+  </div>
+  <div class="progress-track"><i id="progressBar"></i></div>
+</header>
+
+<input type="file" id="fileInput" accept="application/pdf,.pdf" hidden data-tf="ui">
+
+<main class="workspace" id="workspace">
+  <section class="empty-state" id="emptyState" data-tf="ui">
+    <div class="empty-card">
+      <span class="eyebrow">YOMERU PDF READER</span>
+      <h2 id="emptyHeading">PDF を見開きで、日本語で読む。</h2>
+      <p id="emptyDesc" class="muted">左に元の PDF ページ（図表・数式そのまま）、右に抽出した本文の翻訳を並べて読めます。テキストを選択すると解説や質問もできます。</p>
+      <p id="errorBox" class="err" hidden></p>
+      <div class="drop-box" id="dropBox" tabindex="0" role="button" aria-label="PDF ファイルを選択またはドロップ">
+        <p class="drop-title">ここに PDF ファイルをドロップ</p>
+        <p class="muted small">またはクリックしてローカルの PDF を選択</p>
+      </div>
+      <div class="btnrow empty-actions">
+        <button type="button" class="btn" id="pickFileBtn">PDF ファイルを選択</button>
+        <button type="button" class="btn ghost" id="retryBtn" hidden>再読み込み</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="split-view" id="splitView" hidden>
+    <section class="pane pdf-pane" id="pdfPane" aria-label="元の PDF" data-tf="ui">
+      <div class="pane-toolbar">
+        <span class="pane-label">元の PDF</span>
+        <div class="zoom-controls">
+          <button type="button" class="icon-btn" id="zoomOut" title="縮小" aria-label="縮小">−</button>
+          <span class="zoom-value mono" id="zoomValue">幅に合わせる</span>
+          <button type="button" class="icon-btn" id="zoomIn" title="拡大" aria-label="拡大">＋</button>
+          <button type="button" class="chip-btn" id="zoomFit" title="ペイン幅に合わせる">自動</button>
+        </div>
+      </div>
+      <div class="pane-scroll" id="pdfScroll" tabindex="0">
+        <div class="pdf-pages" id="pdfPages"></div>
+      </div>
+    </section>
+
+    <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="ペインの幅を調整" tabindex="0" data-tf="ui"></div>
+
+    <section class="pane text-pane" id="textPane" aria-label="抽出本文と翻訳">
+      <div class="pane-toolbar" data-tf="ui">
+        <span class="pane-label">本文・翻訳</span>
+        <span class="muted small">テキスト選択で翻訳・解説・質問ができます</span>
+      </div>
+      <div class="pane-scroll" id="textScroll" tabindex="0">
+        <div class="text-pages" id="textPages"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="drop-overlay" id="dropOverlay" hidden data-tf="ui">
+  <div class="drop-overlay-inner">PDF ファイルをドロップして開く</div>
+</div>
+
+<script src="../shared/pdf-location.js"></script>
+<script src="../content/segmenter.js"></script>
+<script src="../content/page.js"></script>
+<script src="../content/context.js"></script>
+<script src="../content/ui.js"></script>
+<script src="../content/selection.js"></script>
+<script type="module" src="reader.js"></script>
+</body>
+</html>

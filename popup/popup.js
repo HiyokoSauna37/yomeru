@@ -21,6 +21,7 @@ async function content(msg) {
 
 function statusLabel(st) {
   if (st.status === "running" && st.pageKind === "google-docs" && !st.progress.total) return "本文を取得中…";
+  if (st.status === "running" && st.pageKind === "pdf" && !st.progress.total) return "PDF を読み込み中…";
   if (st.status === "running") return `翻訳中 ${st.progress.done}/${st.progress.total}`;
   if (st.status === "translated") return st.mode === "bilingual" ? "翻訳済み（対訳）" : "翻訳済み（置換）";
   return "未翻訳";
@@ -99,8 +100,12 @@ function safeHost(url) {
 }
 
 async function init() {
-  // 設定ボタンは初期化の成否に関係なく常に効くよう最初に結ぶ
+  // 設定・PDFリーダーボタンは初期化の成否に関係なく常に効くよう最初に結ぶ
   for (const id of ["openOptions1", "openOptions2"]) $(id).addEventListener("click", () => chrome.runtime.openOptionsPage());
+  $("openPdfReader").addEventListener("click", async () => {
+    await bg({ type: "openPdfReader", url: "", tabId: tab?.id });
+    window.close();
+  });
 
   // 開発用: popup.html?tab=<tabId> で対象タブを固定（タブとして開いて検証するため）
   const forced = new URLSearchParams(location.search).get("tab");
@@ -117,12 +122,54 @@ async function init() {
   $("autoHostLabel").textContent = host ? `${host} は常に翻訳` : "このサイトは常に翻訳";
   $("autoHost").disabled = !host;
 
+  let pdfUrl = null;
   modeSeg = segmented($("modeSeg"), async (mode) => {
     await saveSetting({ displayMode: mode });
+    if (pdfUrl) return;
     const st = await content({ type: "tf:state" });
     if (st && st.status === "translated" && st.mode !== mode) startTranslate(mode); // モード切替は再翻訳（キャッシュで速い）
     else if (st) render(st);
   });
+
+  const pdfInfo = tab?.id ? await bg({ type: "detectPdfTab", tabId: tab.id }).catch(() => null) : null;
+  if (pdfInfo?.isPdf && pdfInfo.url) {
+    pdfUrl = pdfInfo.url;
+    $("unsupported").hidden = true;
+    $("main").hidden = false;
+    $("mainEyebrow").textContent = "PDF READER";
+    $("mainHeading").textContent = "PDF を見開きで読む。";
+    $("dot").className = "dot idle";
+    $("statusText").textContent = "PDF を検出しました（見開きリーダーで開きます）";
+    $("bar").style.width = "0";
+    $("translate").hidden = false;
+    $("translate").textContent = "PDF を見開きで翻訳";
+    $("openPdfOnly").hidden = false;
+    $("restore").hidden = true;
+    $("cancel").hidden = true;
+    $("autoHostWrap").hidden = true;
+    $("pageCost").textContent = "--";
+    const t = settings.usage;
+    $("totalCost").textContent = `${fmtUsd(t.costUsd)} ≈ ${fmtJpy(t.costUsd, settings.usdJpy)} / ${t.requests} req`;
+    modeSeg.set(settings.displayMode || "replace");
+
+    const openReader = async (auto) => {
+      const r = await bg({ type: "openPdfReader", url: pdfUrl, mode: modeSeg.get() || settings.displayMode, auto, tabId: tab.id });
+      if (!r?.ok) {
+        $("err").hidden = false;
+        $("err").textContent = r?.error || "PDF リーダーを開けませんでした";
+        return;
+      }
+      window.close();
+    };
+    $("translate").addEventListener("click", () => {
+      if (!settings.hasKey) { $("nokey").hidden = false; return; }
+      openReader(true);
+    });
+    $("openPdfOnly").addEventListener("click", () => openReader(false));
+    $("lang").addEventListener("change", (e) => saveSetting({ targetLang: e.target.value }));
+    $("model").addEventListener("change", (e) => saveSetting({ model: e.target.value }));
+    return;
+  }
 
   const ok = tab && tab.id && (await bg({ type: "ensureContent", tabId: tab.id }));
   if (!ok || !ok.ok) {
