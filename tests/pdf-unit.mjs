@@ -150,6 +150,41 @@ const jpBlocks = extractStructuredBlocks({
 }, { width: 600, height: 800 });
 assert.equal(jpBlocks.length, 1);
 assert.equal(jpBlocks[0].text, "日本語の論文です。次の行も続きます。");
+
+// 段の間が文字サイズの 1.5 倍しかない 2 段組でも、左右の行をつなげない。全幅の要約の下に、本文が少しだけある 1 ページ目を模す。
+const narrow = (name, row, x) => item(`${name} line ${row} of the running text goes`.padEnd(37, "x"), x, 900 - row * 13, 10, 222);
+const abstractRows = Array.from({ length: 24 }, (_, i) =>
+  item(`Abstract row ${i} spans the whole width of the page above both short columns`, 72, 770 - i * 13, 10, 459));
+const narrowBlocks = extractStructuredBlocks({
+  items: [
+    ...abstractRows,
+    item("and it ends here.", 72, 770 - 24 * 13, 10, 90),
+    ...Array.from({ length: 8 }, (_, i) => [narrow("Left", 38 + i, 72), narrow("Right", 38 + i, 309)]).flat(),
+  ],
+  styles: {},
+}, { width: 612, height: 792 });
+const rows = [38, 39, 40, 41, 42, 43, 44, 45];
+assert.equal([...narrowBlocks.map((b) => b.text).join(" ").matchAll(/(Left|Right) line (\d+)/g)].map((m) => m[1] + m[2]).join(" "),
+  [...rows.map((row) => `Left${row}`), ...rows.map((row) => `Right${row}`)].join(" "));
+assert.ok(narrowBlocks.some((b) => /Abstract row 23 .* and it ends here\.$/.test(b.text)), "the short last line stays in the full-width paragraph");
+
+// 中央の近くに隙間があるだけの行は、左右に分けない: 2 段組のページの題名と著者、数字の表、項目名と値の一覧、1 行ずつの対応表。
+const read = (items) => extractStructuredBlocks({ items, styles: {} }, { width: 612, height: 792 }).map((b) => b.text).join(" ");
+const grid = (count, cells, top = 700) => Array.from({ length: count }, (_, row) => cells(row, top - row * 14)).flat();
+const columns = rows.flatMap((row) => [narrow("Left", row, 72), narrow("Right", row, 318)]);
+assert.match(read([item("対話履歴の要約", 178, 740, 16, 112), item("長期課題への応用", 306, 740, 16, 128),
+  item("山田太郎", 250, 710, 12, 48), item("鈴木花子", 314, 710, 12, 48), ...columns]),
+/^対話履歴の要約 長期課題への応用 山田太郎 鈴木花子 Left line 38 .* Left line 45 .* Right line 38 /);
+const numbers = Array.from({ length: 12 }, (_, row) => Array.from({ length: 12 }, (_, column) => `${row + 10}.${column}`));
+assert.equal(read(grid(12, (row, y) => numbers[row].map((number, column) => item(number, 72 + column * 39, y, 10, 22)))), numbers.flat().join(" "));
+const pairs = (left, right, count) => Array.from({ length: count }, (_, row) => `${left} ${row}: ${right} ${row}`).join(" ");
+assert.equal(read(grid(12, (row, y) => [item(`Label ${row}:`, 258 - row * 5, y, 10, 40 + row * 5), item(`value ${row}`, 310, y, 10, 40)])), pairs("Label", "value", 12));
+assert.ok(read([...abstractRows, ...grid(6, (row, y) => [item(`A problem that the agent runs into ${row}:`, 72, y, 10, 190),
+  item(`and the remedy that the user can apply ${row}`, 330, y, 10, 210)], 440)]).endsWith(pairs("A problem that the agent runs into", "and the remedy that the user can apply", 6)));
+// 参考文献は 2 行目から字下げする。段の間が狭くても、字下げのない行を左の段につなげない。
+const references = (name, x) => grid(16, (row, y) => [item(`${name}${row} and the other authors of this work`, row % 4 ? x + 10 : x, y, 10, row % 4 ? 212 : 222)]);
+assert.deepEqual(read([...references("L", 72), ...references("R", 311)]).match(/[LR]\d+/g),
+  ["L", "R"].flatMap((side) => Array.from({ length: 16 }, (_, row) => side + row)));
 console.log("✓ PDF text structuring reconstructs 2-column reading order, headings, de-hyphenation, lists and CJK lines");
 
 // 4. background/pdf.js のタブ検出・認可・重複タブ再利用

@@ -413,7 +413,7 @@
 
   globalThis.TFSeg = {
     esc, unesc, stripMarkers,
-    collectUnits, sortByViewport, makeBatches,
+    collectUnits, serialize, sortByViewport, makeBatches,
     parseTranslated, build, buildLoose,
     applyInPlace, revertInPlace, MEDIA_SKIP,
   };

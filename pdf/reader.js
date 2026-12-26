@@ -32,6 +32,7 @@ const usage = { input: 0, output: 0, costUsd: 0, cached: 0, requests: 0, model: 
 let settings = null;
 let ui = null;
 let pdfDoc = null;
+let loadingTask = null;
 let loadAbort = null;
 let activeJob = null;
 let pageObserver = null;
@@ -203,7 +204,8 @@ function showReader() {
 
 // ---------- PDF の読み込みと描画 ----------
 function cleanupDocument() {
-  cancelTranslation();
+  dropJob();
+  ui?.hideBadge();
   pageController.restore();
   pageObserver?.disconnect();
   leftActiveObserver?.disconnect();
@@ -215,10 +217,9 @@ function cleanupDocument() {
   pageMeta = [];
   $("pdfPages").replaceChildren();
   $("textPages").replaceChildren();
-  if (pdfDoc) {
-    pdfDoc.destroy().catch(() => {});
-    pdfDoc = null;
-  }
+  $("pdfScroll").replaceWith($("pdfScroll")); // 左が隠れていると前の PDF の表示位置が残るので、入れ直して先頭へ戻す
+  loadingTask?.destroy().catch(() => {});
+  loadingTask = pdfDoc = null;
   state.numPages = 0;
   state.currentPage = 1;
   state.status = "idle";
@@ -281,6 +282,20 @@ async function renderPdfPage(meta) {
   } catch (e) {
     if (e?.name === "RenderingCancelledException") return;
   }
+}
+
+// PDF.js が返す文字の位置は、回転や切り抜き（CropBox）を反映していない。表示したときの向きと位置に直す。
+async function readText(page, { height, transform }) {
+  const content = await page.getTextContent();
+  if (!page.rotate && !page.view[0] && !page.view[1]) return content;
+  const items = content.items.filter((item) => item.transform);
+  // 本文が横向きや逆さに表示されるページは、文字の向きのまま読む。
+  if (page.rotate && items.filter(({ transform: [a, b] }) => a > Math.abs(b)).length * 2 > items.length) return content;
+  for (const item of items) {
+    const [a, b, c, d, x, y] = pdfjsLib.Util.transform(transform, item.transform);
+    item.transform = [a, -b, c, -d, x, height - y]; // 画面は下向き、PDF は上向き
+  }
+  return content;
 }
 
 function buildTextNodesForBlocks(bodyEl, blocks) {
@@ -401,19 +416,25 @@ async function openPdfBytes(bytes, { title, sourceUrl = "", initialPage = 1, aut
   if (!$("sourceLink").hidden) $("sourceLink").href = sourceUrl;
   renderStatus();
 
+  let task = null;
+  const isSuperseded = () => loadingTask !== task; // 途中で別の PDF を開いた。
   try {
-    const loadingTask = pdfjsLib.getDocument({
+    task = loadingTask = pdfjsLib.getDocument({
       data: bytes,
       cMapUrl: chrome.runtime.getURL("vendor/pdfjs/cmaps/"),
       cMapPacked: true,
       standardFontDataUrl: chrome.runtime.getURL("vendor/pdfjs/standard_fonts/"),
+      wasmUrl: chrome.runtime.getURL("vendor/pdfjs/wasm/"), // スキャン画像に多い JPEG 2000・JBIG2・FAX 形式の展開に使う
       useSystemFonts: true,
     });
-    pdfDoc = await loadingTask.promise;
+    const doc = await task.promise;
+    if (isSuperseded()) return;
+    pdfDoc = doc;
 
     // PDF メタデータにタイトルがあれば表示名に反映
     try {
-      const meta = await pdfDoc.getMetadata();
+      const meta = await doc.getMetadata();
+      if (isSuperseded()) return;
       const metaTitle = String(meta?.info?.Title || "").trim();
       if (metaTitle && metaTitle.length <= 160 && !/^untitled$/i.test(metaTitle)) {
         state.title = metaTitle;
@@ -422,17 +443,18 @@ async function openPdfBytes(bytes, { title, sourceUrl = "", initialPage = 1, aut
       }
     } catch { /* メタデータ取得失敗は無視 */ }
 
-    state.numPages = pdfDoc.numPages;
+    state.numPages = doc.numPages;
     showReader();
 
     const pdfFrag = document.createDocumentFragment();
     const textFrag = document.createDocumentFragment();
     let totalWithText = 0;
 
-    for (let num = 1; num <= pdfDoc.numPages; num++) {
-      const page = await pdfDoc.getPage(num);
+    for (let num = 1; num <= doc.numPages; num++) {
+      const page = await doc.getPage(num);
       const viewport = page.getViewport({ scale: 1 });
-      const textContent = await page.getTextContent();
+      const textContent = await readText(page, viewport);
+      if (isSuperseded()) return;
       const blocks = extractStructuredBlocks(textContent, { width: viewport.width, height: viewport.height });
 
       // 左ペイン: PDF ページカード
@@ -524,6 +546,7 @@ async function openPdfBytes(bytes, { title, sourceUrl = "", initialPage = 1, aut
       await translatePages();
     }
   } catch (e) {
+    if (isSuperseded()) return;
     cleanupDocument();
     const msg = `PDF を開けませんでした: ${errorMessage(e)}`;
     state.error = msg;
@@ -591,6 +614,7 @@ async function openLocalFile(file) {
     renderStatus();
     return;
   }
+  loadAbort?.abort();
   // ローカルファイルを開いたときは URL の src パラメータをクリア
   history.replaceState({}, "", chrome.runtime.getURL(PdfLocation.READER_PATH));
   await openPdfBytes(bytes, { title: file.name || "ローカル PDF", sourceUrl: "", initialPage: 1, autoTranslate: false });
@@ -608,12 +632,16 @@ function cancelTranslation() {
   cancelJob(activeJob);
 }
 
+// 中止した仕事の後始末を待たずに、次へ進む。
+function dropJob() {
+  if (!activeJob) return;
+  cancelJob(activeJob);
+  clearInterval(activeJob.keepAlive);
+  activeJob = null;
+}
+
 function restoreTranslation() {
-  if (activeJob) {
-    cancelJob(activeJob);
-    clearInterval(activeJob.keepAlive);
-    activeJob = null;
-  }
+  dropJob();
   pageController.restore();
   for (const meta of pageMeta) meta.translated = false;
   state.status = "idle";
@@ -830,9 +858,11 @@ function setupDividerDrag() {
   const split = $("splitView");
   let dragging = false;
 
+  // 狭い画面では上下に並ぶ。
+  const isStacked = () => getComputedStyle(split).flexDirection === "column";
   const applyPct = (pct) => {
     const clamped = Math.max(24, Math.min(76, pct));
-    split.style.setProperty("--split-left", `${clamped}%`);
+    split.style.setProperty(isStacked() ? "--split-top" : "--split-left", `${clamped}%`);
   };
 
   divider.addEventListener("pointerdown", (e) => {
@@ -846,7 +876,7 @@ function setupDividerDrag() {
     if (!dragging) return;
     const rect = split.getBoundingClientRect();
     if (!rect.width) return;
-    applyPct(((e.clientX - rect.left) / rect.width) * 100);
+    applyPct((isStacked() ? (e.clientY - rect.top) / rect.height : (e.clientX - rect.left) / rect.width) * 100);
   });
   const end = () => {
     if (!dragging) return;
@@ -857,9 +887,10 @@ function setupDividerDrag() {
   divider.addEventListener("pointerup", end);
   divider.addEventListener("pointercancel", end);
   divider.addEventListener("keydown", (e) => {
-    const cur = parseFloat(split.style.getPropertyValue("--split-left")) || 50;
-    if (e.key === "ArrowLeft") { applyPct(cur - 4); if (state.zoomMode === "fit") rerenderVisiblePages(); }
-    if (e.key === "ArrowRight") { applyPct(cur + 4); if (state.zoomMode === "fit") rerenderVisiblePages(); }
+    const [less, more, ratio] = isStacked() ? ["ArrowUp", "ArrowDown", "--split-top"] : ["ArrowLeft", "ArrowRight", "--split-left"];
+    if (e.key !== less && e.key !== more) return;
+    applyPct(parseFloat(getComputedStyle(split).getPropertyValue(ratio)) + (e.key === more ? 4 : -4));
+    if (state.zoomMode === "fit") rerenderVisiblePages();
   });
 }
 
@@ -976,6 +1007,7 @@ async function init() {
 
   layoutSeg = segmented($("layoutSeg"), (layout) => {
     state.layout = layout;
+    layoutSeg.set(layout);
     $("splitView").classList.toggle("text-only", layout === "text");
     if (layout === "split") rerenderVisiblePages();
   });
@@ -987,6 +1019,7 @@ async function init() {
       translatePages({ mode });
     } else {
       state.mode = mode;
+      modeSeg.set(mode);
     }
   });
   modeSeg.set(state.mode);

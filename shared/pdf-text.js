@@ -73,9 +73,49 @@ function normalizeItems(rawItems, styles, pageWidth, pageHeight) {
   return out;
 }
 
+// 段の間が狭い 2 段組（ACL・IEEE・ICML などの論文）を、ページ全体の並びから見分ける。
+// 中央付近の隙間で左右に分かれ、しかも段の端がそろっている行が、中央をまたぐ行より多ければ、その隙間を段の境目とみなす。
+function findGutter(rows, pageWidth) {
+  const [leftEnd, rightStart] = [pageWidth * 0.515, pageWidth * 0.485];
+  const isGutter = (left, right) =>
+    left.x2 <= leftEnd && right.x >= rightStart && right.x - left.x2 > Math.min(left.fontSize, right.fontSize) * 0.9;
+  const isText = (items) => items.map((item) => item.str).join("").replace(/\P{L}/gu, "").length >= 25;
+
+  const split = []; // 隙間で左右に分かれる行
+  const whole = []; // 中央をまたぐ行
+  rows.forEach(({ items }, row) => {
+    const at = items.findIndex((item, i) => i > 0 && isGutter(items[i - 1], item));
+    if (at > 0) {
+      const [left, right] = [items[at - 1].x2, items[at].x];
+      const text = right - left < pageWidth * 0.08 && isText(items.slice(0, at)) && isText(items.slice(at));
+      const widest = items.every((item, i) => !i || i === at || item.x - items[i - 1].x2 < right - left);
+      split.push({ row, left, right, start: items[0].x, text, widest });
+    }
+    if (items.some((item) => item.x < rightStart && item.x2 > leftEnd)) whole.push(row);
+  });
+
+  // 段の端が最も多くそろっているところの行
+  const aligned = (side) =>
+    split.map((edge) => split.filter((other) => other[side] >= edge[side] && other[side] <= edge[side] + pageWidth * 0.005));
+  const column = [...aligned("left"), ...aligned("right")].reduce((a, b) => (b.length > a.length ? b : a), []);
+
+  // 左右とも文章の行が 4 行以上あれば、表ではなく本文の段組。ページの一部だけのこともある（長い要約の下など）ので、
+  // その範囲の中だけで比べる。
+  const hasText = column.filter((edge) => edge.text).length >= 4;
+  const across = hasText ? whole.filter((row) => row > column[0].row && row < column.at(-1).row) : whole;
+  // 索引などの短い行の段組は、表と違って段の間がいちばん広く、項目名と値の一覧と違って左の行頭もそろう。
+  const lists = column.filter((edge) => edge.widest && column.filter((other) => Math.abs(other.start - edge.start) < 1).length >= 10);
+  const found = (hasText ? column.length >= 5 : lists.length >= 10) && column.length > across.length;
+  // 分けるのは、見つけた段の間に隙間がある行だけ。題名の全角空白や表の列の間など、中央の近くにあるだけの隙間では分けない。
+  const edges = hasText ? split.filter((edge) => edge.text) : lists;
+  const end = Math.max(...edges.map((edge) => edge.left)) + 1;
+  const start = edges.map((edge) => edge.right).sort((a, b) => a - b)[2] - 1;
+  return { isGutter: (left, right) => found && left.x2 <= end && right.x >= start, hasTextColumns: found && hasText };
+}
+
 // 同一 Y 座標帯のアイテムを行にまとめ、大きな水平ギャップ（段組のガター等）でセグメント分割する。
 function buildLineSegments(items, pageWidth) {
-  if (!items.length) return [];
+  if (!items.length) return { segments: [], hasTextColumns: false };
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
   const yRows = [];
   for (const item of sorted) {
@@ -90,9 +130,11 @@ function buildLineSegments(items, pageWidth) {
     }
   }
 
+  for (const row of yRows) row.items.sort((a, b) => a.x - b.x);
+  const { isGutter, hasTextColumns } = findGutter(yRows, pageWidth);
+
   const segments = [];
   for (const row of yRows) {
-    row.items.sort((a, b) => a.x - b.x);
     let current = null;
     for (const item of row.items) {
       if (!current) {
@@ -110,7 +152,7 @@ function buildLineSegments(items, pageWidth) {
       }
       const gap = item.x - current.x2;
       const splitThreshold = Math.max(Math.min(current.fontSize, item.fontSize) * 2.2, pageWidth > 0 ? pageWidth * 0.032 : 18);
-      if (gap > splitThreshold) {
+      if (gap > splitThreshold || isGutter(current, item)) {
         current.text = current.text.trim();
         if (current.text) segments.push(current);
         current = {
@@ -145,11 +187,11 @@ function buildLineSegments(items, pageWidth) {
   for (const seg of segments) {
     seg.bold = seg.totalChars > 0 && seg.boldChars / seg.totalChars >= 0.7;
   }
-  return segments;
+  return { segments, hasTextColumns };
 }
 
 // 2段組を自動検出し、全幅帯（タイトル・アブストラクト等）と2段組帯（左カラム→右カラム）に分けて読む順に並べる。
-function orderSegmentsForReading(segments, pageWidth) {
+function orderSegmentsForReading({ segments, hasTextColumns }, pageWidth) {
   if (!segments.length || !(pageWidth > 0)) {
     return segments.map((s) => ({ ...s, col: "full" }));
   }
@@ -177,7 +219,8 @@ function orderSegmentsForReading(segments, pageWidth) {
     }
   }
 
-  const isTwoColumn = overlapPairs >= 3 && leftChars / totalChars >= 0.15 && rightChars / totalChars >= 0.15;
+  const isTwoColumn =
+    overlapPairs >= 3 && (hasTextColumns || (leftChars / totalChars >= 0.15 && rightChars / totalChars >= 0.15));
   if (!isTwoColumn) {
     // 1段組: Y 降順、同じ行（同一 Y 帯）の断片は X 昇順
     const single = [...tagged].sort((a, b) => {
@@ -200,6 +243,15 @@ function orderSegmentsForReading(segments, pageWidth) {
     }
     return merged;
   }
+
+  // 全幅の段落の、左半分で終わる最後の行は、左の段ではなく段落の続き。
+  tagged.forEach((seg, i) => {
+    const prev = tagged[i - 1];
+    const step = prev ? prev.y - seg.y : 0;
+    const alone = !tagged.some((r) => r !== seg && Math.abs(r.y - seg.y) <= Math.max(r.height, seg.height) * 0.45);
+    if (seg.col === "left" && prev?.col === "full" && alone && step > 0 && step < seg.fontSize * 1.6
+      && Math.abs(seg.x - prev.x) < seg.fontSize * 3 && Math.abs(seg.fontSize - prev.fontSize) < seg.fontSize * 0.1) seg.col = "full";
+  });
 
   // 2段組: 全幅の行で帯を区切り、各2段組帯の中で「左カラム全部 → 右カラム全部」の順に並べる
   const ordered = [];
@@ -278,8 +330,7 @@ export function extractStructuredBlocks({ items = [], styles = {} } = {}, { widt
   if (!normalized.length) return [];
 
   const bodySize = weightedMedianSize(normalized);
-  const segments = buildLineSegments(normalized, width);
-  const lines = orderSegmentsForReading(segments, width);
+  const lines = orderSegmentsForReading(buildLineSegments(normalized, width), width);
   if (!lines.length) return [];
 
   const bounds = estimateColumnBounds(lines);

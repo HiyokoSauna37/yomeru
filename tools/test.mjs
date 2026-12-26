@@ -20,6 +20,7 @@ const suites = {
     "youtube-extraction",
     "udemy-extraction",
     "e2e",
+    "page-changes",
     "google-docs",
     "pdf",
     "explanation",

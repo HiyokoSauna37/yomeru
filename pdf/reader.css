@@ -61,7 +61,7 @@ body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink)}
 .empty-actions{margin-top:18px}
 
 /* 見開きレイアウト */
-.split-view{flex:1;min-height:0;display:flex;--split-left:50%}
+.split-view{flex:1;min-height:0;display:flex;--split-left:50%;--split-top:46%}
 .split-view.text-only .pdf-pane,.split-view.text-only .divider{display:none}
 .split-view.text-only .text-pane{flex:1}
 
@@ -69,7 +69,7 @@ body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink)}
 .pdf-pane{flex:0 0 var(--split-left);background:var(--bg-2)}
 .text-pane{flex:1;background:var(--bg)}
 
-.divider{flex:0 0 6px;cursor:col-resize;background:var(--line);position:relative;transition:background .12s}
+.divider{flex:0 0 6px;cursor:col-resize;background:var(--line);position:relative;transition:background .12s;touch-action:none}
 .divider:hover,.divider.dragging{background:var(--accent)}
 
 .pane-toolbar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:var(--panel);border-bottom:1px solid var(--line);font-size:.76rem;user-select:none}
@@ -117,7 +117,7 @@ span.tf-trans::before{content:" ⟶ ";color:var(--accent)}
 
 @media(max-width:900px){
   .split-view:not(.text-only){flex-direction:column}
-  .pdf-pane{flex:0 0 46%}
+  .pdf-pane{flex:0 0 var(--split-top)}
   .divider{flex:0 0 6px;cursor:row-resize}
   .page-body{padding:18px 18px 22px}
 }

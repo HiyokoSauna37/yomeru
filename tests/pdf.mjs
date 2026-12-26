@@ -52,6 +52,19 @@ function buildTestPdf() {
   return Buffer.from(body, "utf8");
 }
 
+// 中身を直接書いた 1 ページの PDF。F1 は等幅で、1 文字の幅は文字サイズの 0.6 倍。
+function rawPdf({ page = "/MediaBox[0 0 612 792]", content, objects = "" }) {
+  return Buffer.from(`%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R${page}/Contents 4 0 R/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Courier>>>>/XObject<</I 5 0 R>>>>>>endobj
+4 0 obj<</Length ${content.length}>>stream
+${content}
+endstream endobj
+${objects}
+trailer<</Root 1 0 R>>`);
+}
+
 const pdfBytes = buildTestPdf();
 const pdfServer = http.createServer((req, res) => {
   if (req.url === "/paper.pdf" || req.url === "/download?id=42") {
@@ -140,8 +153,10 @@ try {
   assert.match(bilingualText, /Context Compaction Study/);
   assert.match(bilingualText, /【Context Compaction Study】/);
 
+  const pressed = (group) => readerPage.locator(`#${group} [aria-pressed="true"]`).getAttribute("data-mode");
   await readerPage.locator('#layoutSeg button[data-mode="text"]').click();
   assert.equal(await readerPage.locator("#splitView").evaluate((el) => el.classList.contains("text-only")), true);
+  assert.equal(await pressed("layoutSeg"), "text");
   await readerPage.locator('#layoutSeg button[data-mode="split"]').click();
   assert.equal(await readerPage.locator("#splitView").evaluate((el) => el.classList.contains("text-only")), false);
 
@@ -151,6 +166,7 @@ try {
 
   // Page 2 だけ単ページ翻訳
   await readerPage.locator('#modeSeg button[data-mode="replace"]').click();
+  await readerPage.locator('#modeSeg button[data-mode="replace"][aria-pressed="true"]').waitFor();
   await readerPage.locator('.text-page[data-page="2"] .page-actions button').click();
   await readerPage.waitForFunction(() => {
     const p2 = document.querySelector('.text-page[data-page="2"] .page-body')?.textContent || "";
@@ -217,6 +233,96 @@ try {
   await localReader.waitForFunction(() => (document.getElementById("statusText")?.textContent || "").includes("翻訳済み"), null, { timeout: 30000 });
   assert.match(await localReader.locator('.text-page[data-page="1"] .page-body').innerText(), /【Context Compaction Study】/);
   console.log("✓ local PDF files can be opened directly in the reader and translated");
+
+  // 7. 切り抜きや回転の指定があるページも、見た目どおりの順に読む
+  const openLocal = async (name, buffer) => {
+    await localReader.locator("#fileInput").setInputFiles({ name, mimeType: "application/pdf", buffer });
+    await localReader.waitForFunction((title) => document.getElementById("docTitle").textContent === title && document.querySelector(".text-page"), name, { timeout: 15000 });
+  };
+  const rows = Array.from({ length: 12 }, (_, i) => i + 10);
+  const line = (name, row, matrix) => `BT /F1 10 Tf ${matrix} Tm (${`${name} line ${row} of the running text goes`.padEnd(37, "x")}) Tj ET`;
+  // 左端の 60pt を切り抜いた 2 段組。段の間は 15pt しかない。
+  const cropped = rows.map((row) => `${line("Left", row, `1 0 0 1 132 ${900 - row * 13}`)}\n${line("Right", row, `1 0 0 1 369 ${900 - row * 13}`)}`).join("\n");
+  // 右に 90 度回して表示するページ。文字は、表示したときに正立するよう回して書かれている。
+  const rotated = rows.map((row) => line("Left", row, `0 1 -1 0 ${row * 13} 72`)).join("\n");
+  // 回転の指定が誤っていて、本文が横倒しで表示されるページ。
+  const sideways = rows.map((row) => line("Left", row, `1 0 0 1 72 ${900 - row * 13}`)).join("\n");
+  for (const [name, buffer, sides] of [
+    ["cropped.pdf", rawPdf({ page: "/MediaBox[0 0 700 792]/CropBox[60 0 672 792]", content: cropped }), ["Left", "Right"]],
+    ["rotated.pdf", rawPdf({ page: "/MediaBox[0 0 612 792]/Rotate 90", content: rotated }), ["Left"]],
+    ["sideways.pdf", rawPdf({ page: "/MediaBox[0 0 612 792]/Rotate 90", content: sideways }), ["Left"]],
+  ]) {
+    await openLocal(name, buffer);
+    const text = await localReader.locator(".page-body").textContent();
+    assert.deepEqual([...text.matchAll(/(Left|Right) line (\d+)/g)].map((m) => m[1] + m[2]), sides.flatMap((side) => rows.map((row) => side + row)), name);
+  }
+  console.log("✓ cropped and rotated pages are read in the order they are displayed");
+
+  // 8. スキャンした書類に多い FAX・JPEG 2000 の画像も、白紙にならない（8×8 の黒い画像 1 枚だけのページ）
+  for (const [name, attributes, data] of [
+    ["fax.pdf", "/BitsPerComponent 1/Filter[/ASCIIHexDecode/CCITTFaxDecode]/DecodeParms[null<</K -1/Columns 8/Rows 8>>]", "26A2FFFE002002>"],
+    ["jpeg2000.pdf", "/BitsPerComponent 8/Filter[/ASCIIHexDecode/JPXDecode]",
+      "FF4FFF510029000000000008000000080000000000000000000000080000000800000000000000000001070101FF52000C00000001000504040000FF5C002322771E76EA76EA76BC6F006F006EE2674C674C676450035003504557D257D25761FF64001100014B616B6164752D76352E322E31FF90000A0000000000190001FF93DFD80C0738428080808080FFD9>"],
+  ]) {
+    await openLocal(name, rawPdf({ page: "/MediaBox[0 0 100 100]", content: "q 100 0 0 100 0 0 cm /I Do Q",
+      objects: `5 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceGray${attributes}/Length ${data.length}>>stream\n${data}\nendstream endobj` }));
+    await localReader.locator(".pdf-page-placeholder").waitFor({ state: "detached", timeout: 15000 });
+    assert.equal(await localReader.locator(".pdf-page-card canvas").evaluate((c) => c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data[0]), 0, name);
+  }
+  console.log("✓ fax and JPEG 2000 scans are drawn");
+
+  // 9. 読み込みや翻訳の途中でも、別の PDF に切り替えられる
+  const count = 200;
+  const long = Buffer.from(["%PDF-1.4", "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
+    `2 0 obj<</Type/Pages/Count ${count}/Kids[${Array.from({ length: count }, (_, i) => `${i + 5} 0 R`).join(" ")}]>>endobj`,
+    "3 0 obj<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Courier>>>>>>endobj",
+    `4 0 obj<</Length 60>>stream\n${"BT /F1 10 Tf 72 700 Td (A page of the long document) Tj ET".padEnd(60)}\nendstream endobj`,
+    ...Array.from({ length: count }, (_, i) => `${i + 5} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources 3 0 R/Contents 4 0 R>>endobj`),
+    "trailer<</Root 1 0 R>>"].join("\n"));
+  await localReader.locator("#fileInput").setInputFiles({ name: "long.pdf", mimeType: "application/pdf", buffer: long });
+  await localReader.waitForFunction(() => document.getElementById("docTitle").textContent === "long.pdf");
+  assert.equal(await localReader.locator("#statusText").innerText(), "PDF を読み込み中…");
+  await openLocal("paper.pdf", pdfBytes);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await localReader.locator("#docTitle").innerText(), "paper.pdf");
+  assert.equal(await localReader.locator(".text-page").count(), 2);
+  await localReader.locator("#translateAll").click();
+  await openLocal("one.pdf", rawPdf({ content: line("Only", 1, "1 0 0 1 72 700") }));
+  assert.equal(await localReader.locator("#statusText").innerText(), "未翻訳 · 1ページ");
+  await localReader.locator("#translateAll").click();
+  await localReader.waitForFunction(() => /^【Only line 1/.test(document.querySelector(".page-body").textContent), null, { timeout: 15000 });
+  console.log("✓ another PDF can be opened while one is still loading or being translated");
+
+  // 10. 上下に並ぶ狭い画面では、境界を上下に動かす。横に並べたときの比率は変えない
+  const pane = localReader.locator("#pdfPane");
+  const divider = localReader.locator("#divider");
+  const wide = await pane.boundingBox();
+  await localReader.setViewportSize({ width: 800, height: 860 });
+  const before = await pane.boundingBox();
+  const grip = await divider.boundingBox();
+  await localReader.mouse.move(grip.x + 300, grip.y + 3);
+  await localReader.mouse.down();
+  await localReader.mouse.move(grip.x + 100, grip.y + 103, { steps: 4 });
+  await localReader.mouse.up();
+  assert.ok(Math.abs((await pane.boundingBox()).height - before.height - 100) < 5, "the divider follows the pointer vertically");
+  await divider.press("ArrowUp");
+  assert.ok((await pane.boundingBox()).height < before.height + 90, "ArrowUp makes the upper pane smaller");
+  await localReader.setViewportSize({ width: 1280, height: 860 });
+  assert.equal((await pane.boundingBox()).width, wide.width);
+  await divider.press("ArrowRight");
+  assert.ok((await pane.boundingBox()).width > wide.width, "ArrowRight widens the left pane");
+  console.log("✓ the divider resizes the panes vertically when they are stacked and horizontally side by side");
+
+  // 11. テキストだけの表示で別の PDF を開いても、見開きに戻すと 1 ページ目から始まる
+  await openLocal("long.pdf", long);
+  const pdfScroll = localReader.locator("#pdfScroll");
+  await pdfScroll.evaluate((el) => { el.scrollTop = 3000; });
+  await localReader.locator('#layoutSeg button[data-mode="text"]').click();
+  await openLocal("paper.pdf", pdfBytes);
+  await localReader.locator('#layoutSeg button[data-mode="split"]').click();
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(await pdfScroll.evaluate((el) => el.scrollTop), 0);
+  console.log("✓ a PDF opened in the text layout starts on its first page in the split view, too");
 } finally {
   await h.close();
   await new Promise((resolve) => pdfServer.close(resolve));
